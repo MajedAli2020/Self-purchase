@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>لوحة تحكم Top Store</title>
+<style>
+  body{font-family:Tahoma,sans-serif;background:#0f172a;color:#e2e8f0;max-width:760px;margin:auto;padding:16px}
+  section,.item{background:#1e293b;border-radius:12px;padding:16px;margin-bottom:14px}
+  input,textarea,button{font:inherit;padding:10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:inherit;width:100%;box-sizing:border-box;margin:4px 0}
+  button{background:#3b82f6;border:0;cursor:pointer;width:auto;padding:10px 22px}
+  .red{background:#dc2626}.item{display:flex;gap:12px;align-items:center}.item div{flex:1}
+  .item img{width:64px;height:64px;object-fit:cover;border-radius:8px}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>🛒 لوحة تحكم Top Store</h1>
+<section id="login"><input id="pass" type="password" placeholder="كلمة السر"><button id="enter">دخول</button></section>
+<main id="app" hidden>
+  <section>
+    <h3 id="formTitle">إضافة منتج</h3>
+    <input id="name" placeholder="اسم المنتج" maxlength="90">
+    <textarea id="desc" placeholder="الوصف" maxlength="500"></textarea>
+    <input id="price" type="number" min="0" step="0.01" placeholder="السعر (ر.س)">
+    <input id="stock" type="number" min="0" step="1" placeholder="الكمية">
+    <label>الصورة <input id="image" type="file" accept="image/png,image/jpeg,image/gif"></label>
+    <button id="saveProduct">حفظ</button> <button id="reset">جديد</button>
+  </section>
+  <div id="list"></div>
+  <section>
+    <h3>كوبونات الخصم (النسبة 0 تحذف)</h3>
+    <input id="code" placeholder="الكود"><input id="percent" type="number" min="0" max="100" placeholder="النسبة %">
+    <button id="saveCoupon">حفظ الكوبون</button><p id="coupons"></p>
+  </section>
+  <section>
+    <h3>بيانات التحويل</h3>
+    <input id="bname" placeholder="البنك"><input id="iban" placeholder="الآيبان"><input id="owner" placeholder="اسم المستفيد">
+    <button id="saveBank">حفظ البيانات</button>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let editing = null;
+async function api(url, body) {
+  const r = await fetch(url, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { if (data.error) alert(data.error); if (r.status === 401) { $('app').hidden = true; $('login').hidden = false; } throw new Error(r.status); }
+  return data;
+}
+const el = (tag, text, parent) => { const e = document.createElement(tag); e.textContent = text; parent.append(e); return e; };
+function fill(p) {
+  editing = p?.id || null;
+  $('formTitle').textContent = p ? 'تعديل منتج' : 'إضافة منتج';
+  for (const k of ['name', 'desc', 'price', 'stock']) $(k).value = p ? p[k] : '';
+  $('image').value = '';
+}
+async function load() {
+  const d = await api('/data');
+  $('login').hidden = true; $('app').hidden = false;
+  $('list').replaceChildren();
+  for (const p of d.products) {
+    const item = el('div', '', $('list')); item.className = 'item';
+    if (p.image) el('img', '', item).src = p.image.startsWith('upload:') ? '/img/' + p.image.slice(7) : p.image;
+    el('div', `${p.name} — ${p.price} ر.س — الكمية: ${p.stock}`, item);
+    el('button', 'تعديل', item).onclick = () => { fill(p); scrollTo(0, 0); };
+    const del = el('button', 'حذف', item); del.className = 'red';
+    del.onclick = async () => { if (confirm(`تحذف ${p.name}؟`)) { await api('/delete', { id: p.id }); load(); } };
+  }
+  $('coupons').textContent = Object.entries(d.coupons).map(([c, n]) => `${c}: ${n}%`).join(' ، ');
+  $('bname').value = d.bank.name; $('iban').value = d.bank.iban; $('owner').value = d.bank.owner;
+}
+$('enter').onclick = async () => { await api('/login', { password: $('pass').value }); $('pass').value = ''; load(); };
+$('pass').onkeydown = (e) => { if (e.key === 'Enter') $('enter').click(); };
+$('reset').onclick = () => fill();
+$('saveProduct').onclick = async () => {
+  if ($('price').value === '' || $('stock').value === '') return alert('اكتب السعر والكمية');
+  const file = $('image').files[0];
+  if (file?.size > 5e6) return alert('الصورة أكبر من 5 ميجا');
+  const imageData = file && await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(file); });
+  await api('/product', { id: editing, name: $('name').value, desc: $('desc').value, price: $('price').value, stock: Number($('stock').value), imageData });
+  fill(); load(); alert('تم الحفظ ✅');
+};
+$('saveCoupon').onclick = async () => { await api('/coupon', { code: $('code').value, percent: Number($('percent').value) }); load(); };
+$('saveBank').onclick = async () => { await api('/bank', { name: $('bname').value, iban: $('iban').value, owner: $('owner').value }); alert('تم الحفظ ✅'); };
+load().catch(() => {});
+</script>
+</body>
+</html>
