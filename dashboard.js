@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-module.exports = ({ db, save, notifyRestock, log }) => {
+module.exports = ({ db, save, notifyRestock, log, client, sendPanel, refreshPanels }) => {
   const password = process.env.DASHBOARD_PASSWORD || '';
   if (password.length < 8) return log('⚠️ لوحة التحكم متوقفة: حط DASHBOARD_PASSWORD (8 خانات أو أكثر) في .env');
   const port = Number(process.env.DASHBOARD_PORT) || 3000;
@@ -73,6 +73,11 @@ module.exports = ({ db, save, notifyRestock, log }) => {
         const ext = path.extname(file).slice(1).replace('jpg', 'jpeg');
         return send(res, 200, fs.readFileSync(file), `image/${ext}`);
       }
+      if (req.method === 'GET' && url === '/settings') {
+        const { panel, buttons, emojis, texts, color } = db;
+        const channels = client.channels.cache.filter((c) => c.type === 0).map((c) => ({ id: c.id, name: c.name }));
+        return send(res, 200, { panel, buttons, emojis, texts, color, channels, botName: client.user?.username || '' });
+      }
       if (req.method !== 'POST') return send(res, 404, {});
       const b = await read(req);
       let restocked;
@@ -100,6 +105,28 @@ module.exports = ({ db, save, notifyRestock, log }) => {
         if (percent) db.coupons[code] = percent; else delete db.coupons[code];
       } else if (url === '/bank') {
         db.bank = { name: String(b.name), iban: String(b.iban), owner: String(b.owner) };
+      } else if (url === '/settings') {
+        const clean = (v, max) => String(v ?? '').trim().slice(0, max);
+        const emoji = /^(<a?:\w+:\d+>|\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]*)?$/u;
+        if (Object.values(b.emojis || {}).some((v) => !emoji.test(v.trim()))) throw new Error('فيه خانة إيموجي فيها شي غير إيموجي');
+        if (!/^#[0-9a-f]{6}$/i.test(b.color)) throw new Error('اللون غير صحيح');
+        const image = b.imageData ? saveImage(b.imageData) : null;
+        for (const k of Object.keys(db.buttons)) db.buttons[k] = clean(b.buttons?.[k], 40) || db.buttons[k];
+        for (const k of Object.keys(db.emojis)) db.emojis[k] = clean(b.emojis?.[k], 60);
+        for (const k of Object.keys(db.texts)) db.texts[k] = clean(b.texts?.[k], 600) || db.texts[k];
+        db.panel.title = clean(b.title, 100) || db.panel.title;
+        db.panel.desc = clean(b.desc, 1500);
+        if (b.removeImage) db.panel.image = '';
+        if (image) db.panel.image = image;
+        db.color = b.color;
+        save();
+        await refreshPanels();
+      } else if (url === '/send-panel') {
+        await sendPanel(String(b.channel));
+      } else if (url === '/bot') {
+        const name = String(b.name || '').trim();
+        if (name && name !== client.user.username) await client.user.setUsername(name);
+        if (b.imageData) await client.user.setAvatar(path.join(uploads, saveImage(b.imageData).slice(7)));
       } else return send(res, 404, {});
 
       save();

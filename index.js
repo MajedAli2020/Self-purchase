@@ -18,7 +18,22 @@ const defaults = {
   buttons: {
     browse: 'تصفح المنتجات', cart: 'سلة المشتريات', add: 'أضف للسلة', buy: 'شراء الآن',
     checkout: 'إتمام الشراء', coupon: 'كوبون خصم', clear: 'تفريغ', back: 'رجوع للمنتجات',
+    prev: 'السابق', next: 'التالي', notify: 'نبهني عند التوفر', cartShort: 'السلة',
+    confirm: 'تأكيد التحويل وإرسال الإيصال', cancel: 'إلغاء الطلب',
   },
+  emojis: {
+    browse: '🛍️', cart: '🧺', add: '➕', buy: '💳', checkout: '✅', coupon: '🏷️', clear: '🗑️', back: '',
+    prev: '◀️', next: '▶️', notify: '🔔', cartShort: '🧺', confirm: '📤', cancel: '❌',
+  },
+  texts: {
+    cartTitle: '🧺 سلة المشتريات', emptyCart: 'سلتك فارغة.', bankTitle: '🏦 بيانات التحويل البنكي',
+    orderNote: 'بعد التحويل اضغط زر التأكيد، واكتب اسم المحوّل، ثم أرسل صورة الإيصال في هذه القناة.',
+    sendReceipt: '📎 الحين أرسل صورة الإيصال في هذه القناة.',
+    receiptOk: '✅ وصلنا الإيصال، انتظر مراجعة الإدارة.',
+    accepted: '✅ تم قبول طلبك من Top Store',
+    rejected: 'تم رفض الإيصال. إذا فيه خطأ تواصل مع الإدارة.',
+  },
+  color: '#3b82f6', panels: [],
   bank: { name: 'اسم البنك', iban: 'SA0000000000000000000000', owner: 'اسم صاحب الحساب' },
   products: [
     { id: 'n1', name: 'اشتراك Nitro شهري', desc: 'اشتراك شهري كامل المزايا، يُسلَّم بعد تأكيد الطلب.', price: 50, stock: 4, image: '' },
@@ -29,6 +44,7 @@ const defaults = {
   coupons: {}, carts: {}, applied: {}, notify: {}, orders: {}, counter: 0,
 };
 const db = fs.existsSync(DB_FILE) ? { ...defaults, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) } : defaults;
+for (const k of ['panel', 'buttons', 'emojis', 'texts', 'bank']) db[k] = { ...defaults[k], ...db[k] };
 const save = () => {
   fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(db, null, 2));
   fs.renameSync(DB_FILE + '.tmp', DB_FILE);
@@ -60,10 +76,11 @@ const btn = (id, label, emoji, style = ButtonStyle.Secondary, disabled = false) 
   if (emoji) b.setEmoji(emoji);
   return b;
 };
+const ui = (id, key, style, disabled) => btn(id, db.buttons[key], db.emojis[key], style, disabled);
 const row = (...c) => new ActionRowBuilder().addComponents(...c);
 
 function box({ text, image, rows = [] }) {
-  const c = new ContainerBuilder().setAccentColor(0x3b82f6)
+  const c = new ContainerBuilder().setAccentColor(parseInt(db.color.slice(1), 16))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
   // الصور المرفوعة من لوحة التحكم تُرسل كمرفق مع الرسالة
   const files = [];
@@ -84,8 +101,8 @@ const panelView = () => box({
   text: `## ${db.panel.title}\n${db.panel.desc}`,
   image: db.panel.image,
   rows: [row(
-    btn('browse', db.buttons.browse, '🛍️', ButtonStyle.Primary),
-    btn('cart', db.buttons.cart, '🧺'),
+    ui('browse', 'browse', ButtonStyle.Primary),
+    ui('cart', 'cart'),
   )],
 });
 
@@ -100,15 +117,15 @@ function productView(index = 0) {
     image: p.image,
     rows: [
       row(
-        btn(`page:${i - 1}:prev`, 'السابق', '◀️'),
+        ui(`page:${i - 1}:prev`, 'prev'),
         btn('noop', `${i + 1} / ${total}`, null, ButtonStyle.Secondary, true),
-        btn(`page:${i + 1}:next`, 'التالي', '▶️'),
+        ui(`page:${i + 1}:next`, 'next'),
       ),
       row(
-        ok ? btn(`add:${p.id}`, db.buttons.add, '➕', ButtonStyle.Primary)
-          : btn(`notify:${p.id}`, 'نبهني عند التوفر', '🔔'),
-        btn(`buy:${p.id}`, db.buttons.buy, '💳', ButtonStyle.Success, !ok),
-        btn('cart', 'السلة', '🧺'),
+        ok ? ui(`add:${p.id}`, 'add', ButtonStyle.Primary)
+          : ui(`notify:${p.id}`, 'notify'),
+        ui(`buy:${p.id}`, 'buy', ButtonStyle.Success, !ok),
+        ui('cart', 'cartShort'),
       ),
     ],
   });
@@ -133,28 +150,28 @@ function totals(userId, cart) {
 function cartView(userId) {
   const { items, summary } = totals(userId, db.carts[userId] || {});
   if (!items.length) {
-    return box({ text: '## 🧺 سلة المشتريات\nسلتك فارغة.', rows: [row(btn('page:0:back', db.buttons.back))] });
+    return box({ text: `## ${db.texts.cartTitle}\n${db.texts.emptyCart}`, rows: [row(ui('page:0:back', 'back'))] });
   }
   const menu = new StringSelectMenuBuilder().setCustomId('remove').setPlaceholder('احذف منتجاً من السلة')
     .addOptions(items.slice(0, 25).map((x) => ({ label: x.name, value: x.id })));
   return box({
-    text: `## 🧺 سلة المشتريات\n${summary}`,
+    text: `## ${db.texts.cartTitle}\n${summary}`,
     rows: [row(menu), row(
-      btn('coupon', db.buttons.coupon, '🏷️'),
-      btn('checkout', db.buttons.checkout, '✅', ButtonStyle.Success),
-      btn('clear', db.buttons.clear, '🗑️', ButtonStyle.Danger),
-      btn('page:0:back', db.buttons.back),
+      ui('coupon', 'coupon'),
+      ui('checkout', 'checkout', ButtonStyle.Success),
+      ui('clear', 'clear', ButtonStyle.Danger),
+      ui('page:0:back', 'back'),
     )],
   });
 }
 
 const orderView = (o) => box({
-  text: `## 🧾 طلبك رقم O${o.id}\n${o.summary}\n\n### 🏦 بيانات التحويل البنكي\n`
+  text: `## 🧾 طلبك رقم O${o.id}\n${o.summary}\n\n### ${db.texts.bankTitle}\n`
     + `**البنك:** ${db.bank.name}\n**الآيبان:** \`${db.bank.iban}\`\n**اسم المستفيد:** ${db.bank.owner}\n\n`
-    + 'بعد التحويل اضغط **تأكيد التحويل وإرسال الإيصال**، واكتب اسم المحوّل، ثم أرسل صورة الإيصال في هذه القناة.',
+    + db.texts.orderNote,
   rows: [row(
-    btn(`confirm:${o.id}`, 'تأكيد التحويل وإرسال الإيصال', '📤', ButtonStyle.Success),
-    btn(`cancel:${o.id}`, 'إلغاء الطلب', '❌', ButtonStyle.Danger),
+    ui(`confirm:${o.id}`, 'confirm', ButtonStyle.Success),
+    ui(`cancel:${o.id}`, 'cancel', ButtonStyle.Danger),
   )],
 });
 
@@ -241,7 +258,7 @@ async function command(i) {
   if (image && !/^https:\/\/\S+$/.test(image)) return note(i, 'رابط الصورة لازم يبدأ بـ https://');
 
   if (i.commandName === 'setup') {
-    await i.channel.send({ ...panelView(), flags: V2 });
+    await sendPanel(i.channel.id);
     return note(i, 'تم إرسال اللوحة ✅');
   }
   if (i.commandName === 'panel') for (const k of ['title', 'desc', 'image']) { if (s(k)) db.panel[k] = s(k); }
@@ -274,6 +291,23 @@ async function command(i) {
   save();
   await note(i, 'تم الحفظ ✅');
   if (restocked) await notifyRestock(restocked);
+}
+
+async function sendPanel(channelId) {
+  const ch = await client.channels.fetch(channelId);
+  const m = await ch.send({ ...panelView(), flags: V2 });
+  db.panels = [...db.panels.filter((x) => x.channel !== channelId), { channel: channelId, message: m.id }];
+  save();
+}
+
+// يحدّث لوحات المتجر المرسلة بعد أي تعديل
+async function refreshPanels() {
+  for (const x of db.panels) {
+    try {
+      const ch = await client.channels.fetch(x.channel);
+      await ch.messages.edit(x.message, panelView());
+    } catch (e) { log(`⚠️ تعذر تحديث اللوحة: ${e.message}`); }
+  }
 }
 
 async function notifyRestock(p) {
@@ -345,7 +379,7 @@ async function button(i) {
     save();
     await i.update({ content: `${i.message.content}\n❌ مرفوض بواسطة <@${uid}>`, components: [], allowedMentions: { parse: [] } });
     const ch = await client.channels.fetch(o.channelId).catch(() => null);
-    await ch?.send(`<@${o.userId}> تم رفض الإيصال. إذا فيه خطأ تواصل مع الإدارة. تنقفل القناة بعد ساعة.`);
+    await ch?.send(`<@${o.userId}> ${db.texts.rejected}\nتنقفل القناة بعد ساعة.`);
     closeLater(o.channelId, 3600_000);
     return log(`🚫 رُفض الطلب O${o.id}`);
   }
@@ -380,7 +414,7 @@ async function modalSubmit(i) {
     if (!['pending', 'await_receipt'].includes(o.status)) return note(i, 'لا يمكن تعديل الطلب الآن.');
     Object.assign(o, { sender: val('sender'), ref: val('ref'), status: 'await_receipt' });
     save();
-    return note(i, '📎 الحين أرسل **صورة الإيصال** في هذه القناة.');
+    return note(i, db.texts.sendReceipt);
   }
 
   if (action === 'mdeliver') {
@@ -391,7 +425,7 @@ async function modalSubmit(i) {
     o.status = 'done';
     save();
     await i.deferReply({ flags: EPH });
-    const msg = `✅ تم قبول طلبك O${o.id} من Top Store\n\n${val('data')}`;
+    const msg = `${db.texts.accepted} (O${o.id})\n\n${val('data')}`;
     const ch = await client.channels.fetch(o.channelId).catch(() => null);
     const sent = await client.users.send(o.userId, msg).then(() => true).catch(() => false);
     if (sent) await ch?.send(`<@${o.userId}> تم تسليم طلبك في الخاص ✅ تنقفل القناة بعد ساعة.`);
@@ -424,7 +458,7 @@ client.on('messageCreate', async (m) => {
       )],
       allowedMentions: { roles: [STAFF_ROLE_ID] },
     });
-    await m.reply('✅ وصلنا الإيصال، انتظر مراجعة الإدارة.');
+    await m.reply(db.texts.receiptOk);
   } catch (e) {
     o.status = 'await_receipt';
     save();
@@ -463,5 +497,5 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, async () => { await log('🔴 البوت توقف.'); await client.destroy(); process.exit(0); });
 }
 
-require('./dashboard')({ db, save, notifyRestock, log });
+require('./dashboard')({ db, save, notifyRestock, log, client, sendPanel, refreshPanels });
 client.login(TOKEN);
