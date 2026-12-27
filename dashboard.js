@@ -8,7 +8,7 @@ module.exports = ({ db, save, notifyRestock, log }) => {
   if (password.length < 8) return log('⚠️ لوحة التحكم متوقفة: حط DASHBOARD_PASSWORD (8 خانات أو أكثر) في .env');
   const port = Number(process.env.DASHBOARD_PORT) || 3000;
   const host = process.env.DASHBOARD_HOST || '127.0.0.1';
-  const uploads = path.join(__dirname, 'uploads');
+  const uploads = path.join(process.env.DATA_DIR || __dirname, 'uploads');
   fs.mkdirSync(uploads, { recursive: true });
   const sessions = new Set();
   let fails = 0;

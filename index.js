@@ -11,7 +11,8 @@ const {
 const { TOKEN, GUILD_ID, STAFF_ROLE_ID, LOG_CHANNEL_ID, REVIEW_CHANNEL_ID, ORDER_CATEGORY_ID } = process.env;
 
 /* ───────── قاعدة البيانات ───────── */
-const DB_FILE = path.join(__dirname, 'db.json');
+const DATA_DIR = process.env.DATA_DIR || __dirname;
+const DB_FILE = path.join(DATA_DIR, 'db.json');
 const defaults = {
   panel: { title: '🛒 متجر Top Store', desc: 'تصفح المنتجات، أضفها للسلة، طبّق كود الخصم، وادفع من نفس الرسالة.', image: '' },
   buttons: {
@@ -69,7 +70,7 @@ function box({ text, image, rows = [] }) {
   let url = image;
   if (image?.startsWith('upload:')) {
     const name = path.basename(image.slice(7));
-    const file = path.join(__dirname, 'uploads', name);
+    const file = path.join(DATA_DIR, 'uploads', name);
     url = fs.existsSync(file) ? `attachment://${name}` : '';
     if (url) files.push({ attachment: file, name });
   }
