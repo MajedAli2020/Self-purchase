@@ -5,7 +5,7 @@ const {
   Client, GatewayIntentBits, MessageFlags, ChannelType, PermissionFlagsBits: P,
   ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, MediaGalleryBuilder,
   ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder,
-  ModalBuilder, TextInputBuilder, TextInputStyle, SlashCommandBuilder,
+  ModalBuilder, EmbedBuilder, TextInputBuilder, TextInputStyle, SlashCommandBuilder,
 } = require('discord.js');
 
 const { TOKEN, GUILD_ID, STAFF_ROLE_ID, LOG_CHANNEL_ID, REVIEW_CHANNEL_ID, ORDER_CATEGORY_ID } = process.env;
@@ -444,6 +444,22 @@ async function modalSubmit(i) {
   }
 }
 
+// \u200F يثبت اتجاه السطر من اليمين حتى لو فيه كلمات إنجليزية
+function receiptCard(o) {
+  const rtl = (t) => `\u200F${t}`;
+  const field = (name, value, inline = false) => ({ name: rtl(name), value: rtl(value).slice(0, 1024), inline });
+  return new EmbedBuilder()
+    .setColor(parseInt(db.color.slice(1), 16))
+    .setTitle(rtl(`📥 إيصال طلب رقم ${o.id}`))
+    .addFields(
+      field('العميل', `<@${o.userId}>`),
+      field('اسم المحوّل', o.sender, true),
+      field('رقم العملية', o.ref || 'لا يوجد', true),
+      field('المنتجات', o.items.map((x) => rtl(`${x.name} (الكمية: ${x.qty})`)).join('\n')),
+      field('المبلغ المطلوب', money(o.total)),
+    );
+}
+
 /* ───────── استقبال صورة الإيصال ───────── */
 client.on('messageCreate', async (m) => {
   if (m.author.bot) return;
@@ -456,8 +472,8 @@ client.on('messageCreate', async (m) => {
   try {
     const review = await client.channels.fetch(REVIEW_CHANNEL_ID);
     await review.send({
-      content: `<@&${STAFF_ROLE_ID}> 📥 **إيصال طلب O${o.id}**\nالعميل: <@${o.userId}>\nاسم المحوّل: ${o.sender}\n`
-        + `رقم العملية: ${o.ref || '-'}\n${o.summary}`,
+      content: `<@&${STAFF_ROLE_ID}>`,
+      embeds: [receiptCard(o)],
       files: [file.url],
       components: [row(
         btn(`review:${o.id}:ok`, 'قبول وتسليم', '✅', ButtonStyle.Success),
