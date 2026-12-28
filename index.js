@@ -18,12 +18,12 @@ const defaults = {
   buttons: {
     browse: 'تصفح المنتجات', cart: 'سلة المشتريات', add: 'أضف للسلة', buy: 'شراء الآن',
     checkout: 'إتمام الشراء', coupon: 'كوبون خصم', clear: 'تفريغ', back: 'رجوع للمنتجات',
-    prev: 'السابق', next: 'التالي', notify: 'نبهني عند التوفر', cartShort: 'السلة',
+    notify: 'نبهني عند التوفر', cartShort: 'السلة',
     confirm: 'تأكيد التحويل وإرسال الإيصال', cancel: 'إلغاء الطلب',
   },
   emojis: {
     browse: '🛍️', cart: '🧺', add: '➕', buy: '💳', checkout: '✅', coupon: '🏷️', clear: '🗑️', back: '',
-    prev: '◀️', next: '▶️', notify: '🔔', cartShort: '🧺', confirm: '📤', cancel: '❌',
+    notify: '🔔', cartShort: '🧺', confirm: '📤', cancel: '❌',
   },
   texts: {
     cartTitle: '🧺 سلة المشتريات', emptyCart: 'سلتك فارغة.', bankTitle: '🏦 بيانات التحويل البنكي',
@@ -45,6 +45,7 @@ const defaults = {
 };
 const db = fs.existsSync(DB_FILE) ? { ...defaults, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) } : defaults;
 for (const k of ['panel', 'buttons', 'emojis', 'texts', 'bank']) db[k] = { ...defaults[k], ...db[k] };
+for (const k of ['prev', 'next']) { delete db.buttons[k]; delete db.emojis[k]; }
 const save = () => {
   fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(db, null, 2));
   fs.renameSync(DB_FILE + '.tmp', DB_FILE);
@@ -106,24 +107,31 @@ const panelView = () => box({
   )],
 });
 
-function productView(index = 0) {
-  const total = db.products.length;
-  if (!total) return box({ text: 'لا توجد منتجات حالياً.' });
-  const i = ((index % total) + total) % total;
-  const p = db.products[i];
+// قائمة كل المنتجات (أول 25)
+const productMenu = (selected) => row(new StringSelectMenuBuilder()
+  .setCustomId('pick').setPlaceholder('اختر المنتج')
+  .addOptions(db.products.slice(0, 25).map((p) => ({
+    label: p.name, value: p.id, default: p.id === selected,
+    description: `${money(p.price)} • ${p.stock > 0 ? `متوفر (${p.stock})` : 'غير متوفر'}`,
+    emoji: p.stock > 0 ? '✅' : '❌',
+  }))));
+
+function listView() {
+  if (!db.products.length) return box({ text: 'لا توجد منتجات حالياً.' });
+  return box({ text: '## 🛍️ المنتجات\nاختر المنتج من القائمة.', rows: [productMenu(), row(ui('cart', 'cartShort'))] });
+}
+
+function productView(id) {
+  const p = product(id);
+  if (!p) return listView();
   const ok = p.stock > 0;
   return box({
     text: `## ${p.name}\n${p.desc}\n\n**السعر:** ${money(p.price)}\n**التوفر:** ${ok ? `✅ متوفر (${p.stock})` : '❌ غير متوفر'}`,
     image: p.image,
     rows: [
+      productMenu(p.id),
       row(
-        ui(`page:${i - 1}:prev`, 'prev'),
-        btn('noop', `${i + 1} / ${total}`, null, ButtonStyle.Secondary, true),
-        ui(`page:${i + 1}:next`, 'next'),
-      ),
-      row(
-        ok ? ui(`add:${p.id}`, 'add', ButtonStyle.Primary)
-          : ui(`notify:${p.id}`, 'notify'),
+        ok ? ui(`add:${p.id}`, 'add', ButtonStyle.Primary) : ui(`notify:${p.id}`, 'notify'),
         ui(`buy:${p.id}`, 'buy', ButtonStyle.Success, !ok),
         ui('cart', 'cartShort'),
       ),
@@ -326,8 +334,7 @@ async function button(i) {
   // من اللوحة العامة: رد مخفي جديد. من رسالة مخفية: تحديث نفس الرسالة
   const show = (view) => (i.message.flags.has(EPH) ? i.update(view) : i.reply({ ...view, flags: V2 | EPH }));
 
-  if (action === 'browse') return show(productView(0));
-  if (action === 'page') return show(productView(Number(arg)));
+  if (action === 'browse' || action === 'page') return show(listView());
   if (action === 'cart') return show(cartView(uid));
   if (action === 'clear') { delete db.carts[uid]; delete db.applied[uid]; save(); return show(cartView(uid)); }
   if (action === 'add') {
@@ -473,6 +480,7 @@ client.on('interactionCreate', async (i) => {
   try {
     if (i.isChatInputCommand()) await command(i);
     else if (i.isButton()) await button(i);
+    else if (i.isStringSelectMenu() && i.customId === 'pick') await i.update(productView(i.values[0]));
     else if (i.isStringSelectMenu() && i.customId === 'remove') {
       delete db.carts[i.user.id]?.[i.values[0]];
       save();
