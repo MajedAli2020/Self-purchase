@@ -31,6 +31,7 @@ const defaults = {
     sendReceipt: '📎 الحين أرسل صورة الإيصال في هذه القناة.',
     receiptOk: '✅ وصلنا الإيصال، انتظر مراجعة الإدارة.',
     accepted: '✅ تم قبول طلبك من Top Store',
+    nitroDelivery: '🎁 لقد وصلت لك هدية من توب ستور!\nاستلمها من الرابط: {link}\n\nتنبيه قبل أخذ النيترو لحفظ حقوقك:\n\n1- يجب تشغيل تصويرك أثناء أخذك للنيترو.\n2- بعد ما تدخل النيترو توجه للإعدادات ثم (Reveal) لإظهار إيميلك.\n3- احفظ التصوير، وفي حال انسحب منك النيترو توجه للمتجر وافتح تكت استفسار وأرفق تصويرك وانتظر التعويض ♥️',
     rejected: 'تم رفض الإيصال. إذا فيه خطأ تواصل مع الإدارة.',
   },
   color: '#3b82f6', panels: [],
@@ -380,7 +381,10 @@ async function button(i) {
     if (!isStaff(i)) return note(i, 'للإدارة فقط.');
     if (o.status !== 'review') return note(i, 'تمت معالجة هذا الطلب.');
     if (extra === 'ok') {
-      return i.showModal(modal(`mdeliver:${o.id}`, 'تسليم الطلب', [['data', 'بيانات التسليم (كود / رابط)', true, true]]));
+      const fields = !o.items.some(isNitro) ? [['data', 'بيانات التسليم (كود / رابط)', true, true]]
+        : [['link', 'رابط النيترو', true, true, 700],
+          ...(o.items.every(isNitro) ? [] : [['data', 'بيانات باقي المنتجات', true, true, 500]])];
+      return i.showModal(modal(`mdeliver:${o.id}`, 'تسليم الطلب', fields));
     }
     o.status = 'rejected';
     save();
@@ -392,12 +396,14 @@ async function button(i) {
   }
 }
 
+const isNitro = (x) => /nitro|نيترو/i.test(x.name);
+
 function modal(id, title, fields) {
   return new ModalBuilder().setCustomId(id).setTitle(title).addComponents(
-    ...fields.map(([key, label, required, long]) => row(
+    ...fields.map(([key, label, required, long, max]) => row(
       new TextInputBuilder().setCustomId(key).setLabel(label).setRequired(required)
         .setStyle(long ? TextInputStyle.Paragraph : TextInputStyle.Short)
-        .setMaxLength(long ? 1500 : 80),
+        .setMaxLength(max || (long ? 1500 : 80)),
     )),
   );
 }
@@ -428,13 +434,17 @@ async function modalSubmit(i) {
     if (o.status !== 'review') return note(i, 'تمت معالجة هذا الطلب.');
     const short = o.items.find((x) => (product(x.id)?.stock ?? 0) < x.qty);
     if (short) return note(i, `المخزون لا يكفي: ${short.name}. عدّله بأمر /product ثم اقبل مرة ثانية.`);
+    const has = (k) => i.fields.fields.has(k);
+    const parts = [];
+    if (has('link')) parts.push(db.texts.nitroDelivery.replace('{link}', () => val('link')));
+    if (has('data')) parts.push(has('link') ? val('data') : `${db.texts.accepted} (O${o.id})\n\n${val('data')}`);
+    const msg = parts.join('\n\n');
     for (const x of o.items) product(x.id).stock -= x.qty;
     o.status = 'done';
     save();
     await i.deferReply({ flags: EPH });
-    const msg = `${db.texts.accepted} (O${o.id})\n\n${val('data')}`;
     const ch = await client.channels.fetch(o.channelId).catch(() => null);
-    const sent = await client.users.send(o.userId, msg).then(() => true).catch(() => false);
+    const sent = await client.users.send(o.userId, `${msg}\n<@${o.userId}>`).then(() => true).catch(() => false);
     if (sent) await ch?.send(`<@${o.userId}> تم تسليم طلبك في الخاص ✅ تنقفل القناة بعد ساعة.`);
     else await ch?.send(`<@${o.userId}>\n${msg}`);
     if (sent || ch) closeLater(o.channelId, 3600_000);
