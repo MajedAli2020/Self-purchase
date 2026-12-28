@@ -77,6 +77,33 @@ async function log(text) {
   } catch (e) { console.error('log:', e.message); }
 }
 
+// رسالة لوق واحدة لكل طلب، تتعدل مع كل تحديث
+const STATUS = {
+  pending: ['🟡 بانتظار التحويل', 0xeab308], await_receipt: ['🟠 بانتظار صورة الإيصال', 0xf97316],
+  review: ['🔵 الإيصال قيد المراجعة', 0x3b82f6], done: ['🟢 تم التسليم', 0x22c55e],
+  rejected: ['🔴 مرفوض', 0xef4444], cancelled: ['⚫ ملغي', 0x6b7280],
+};
+let logQueue = Promise.resolve();
+function orderLog(o) {
+  logQueue = logQueue.then(async () => {
+    const [status, color] = STATUS[o.status];
+    const field = (name, value) => ({ name: `\u200F${name}`, value: `\u200F${value}`, inline: false });
+    const embed = new EmbedBuilder().setColor(color).setTitle(`\u200F🧾 طلب رقم ${o.id}`).setTimestamp()
+      .addFields(
+        field('الحالة', status),
+        field('العميل', `<@${o.userId}>`),
+        field('المبلغ', money(o.total)),
+        field('المستلم', o.claimedBy ? `<@${o.claimedBy}>` : 'لم يُستلم بعد'),
+        ...(o.closedBy ? [field(o.status === 'done' ? 'سلّمه' : 'بواسطة', `<@${o.closedBy}>`)] : []),
+      );
+    const ch = await client.channels.fetch(LOG_CHANNEL_ID);
+    const old = o.logId && await ch.messages.fetch(o.logId).catch(() => null);
+    if (old) await old.edit({ embeds: [embed] });
+    else { o.logId = (await ch.send({ embeds: [embed] })).id; save(); }
+  }).catch((e) => console.error('log:', e.message));
+  return logQueue;
+}
+
 const btn = (id, label, emoji, style = ButtonStyle.Secondary, disabled = false) => {
   const b = new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style).setDisabled(disabled);
   if (emoji) b.setEmoji(emoji);
@@ -240,7 +267,7 @@ async function createOrder(i, cart, fromCart) {
     await channel.send({ ...orderView(o), flags: V2 });
     await channel.send({ content: `<@${uid}> ${roles.map((id) => `<@&${id}>`).join(' ')}`, allowedMentions: { users: [uid], roles } });
     await i.editReply(`تم إنشاء طلبك: ${channel}`);
-    await log(`🧾 طلب جديد O${o.id} من <@${uid}> بمبلغ ${money(total)}`);
+    await orderLog(o);
   } finally { creating.delete(uid); }
 }
 
@@ -389,7 +416,7 @@ async function button(i) {
       o.claimedBy = uid;
       save();
       await i.update(orderView(o));
-      return log(`🙋 استلم <@${uid}> الطلب O${o.id}`);
+      return orderLog(o);
     }
     if (Date.now() - (o.remindedAt || 0) < 120_000) return note(i, 'انتظر دقيقتين قبل تنبيه ثاني.');
     o.remindedAt = Date.now();
@@ -413,7 +440,9 @@ async function button(i) {
     save();
     await i.reply('❌ تم إلغاء الطلب، تنقفل القناة بعد 5 ثواني.');
     closeLater(o.channelId, 5000);
-    return log(`❌ أُلغي الطلب O${o.id} بواسطة <@${uid}>`);
+    o.closedBy = uid;
+    save();
+    return orderLog(o);
   }
 
   if (action === 'review') {
@@ -431,7 +460,9 @@ async function button(i) {
     const ch = await client.channels.fetch(o.channelId).catch(() => null);
     await ch?.send(`<@${o.userId}> ${db.texts.rejected}\nتنقفل القناة بعد ساعة.`);
     closeLater(o.channelId, 3600_000);
-    return log(`🚫 رُفض الطلب O${o.id}`);
+    o.closedBy = uid;
+    save();
+    return orderLog(o);
   }
 }
 
@@ -489,7 +520,9 @@ async function modalSubmit(i) {
     if (sent || ch) closeLater(o.channelId, 3600_000);
     await i.message.edit({ content: `${i.message.content}\n✅ مقبول بواسطة <@${i.user.id}>`, components: [], allowedMentions: { parse: [] } });
     await i.editReply(sent || ch ? 'تم التسليم ✅' : '⚠️ ما قدرت أوصل للعميل، سلّمه يدوياً.');
-    return log(`✅ تم تسليم الطلب O${o.id} بواسطة <@${i.user.id}>`);
+    o.closedBy = i.user.id;
+    save();
+    return orderLog(o);
   }
 }
 
@@ -530,6 +563,7 @@ client.on('messageCreate', async (m) => {
       )],
       allowedMentions: { roles: [STAFF_ROLE_ID] },
     });
+    await orderLog(o);
     await m.reply(db.texts.receiptOk);
   } catch (e) {
     o.status = 'await_receipt';
