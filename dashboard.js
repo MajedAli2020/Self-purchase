@@ -74,9 +74,9 @@ module.exports = ({ db, save, notifyRestock, log, client, sendPanel, refreshPane
         return send(res, 200, fs.readFileSync(file), `image/${ext}`);
       }
       if (req.method === 'GET' && url === '/settings') {
-        const { panel, buttons, emojis, texts, color } = db;
+        const { panel, buttons, emojis, texts, color, claimRole } = db;
         const channels = client.channels.cache.filter((c) => c.type === 0).map((c) => ({ id: c.id, name: c.name }));
-        return send(res, 200, { panel, buttons, emojis, texts, color, channels, botName: client.user?.username || '' });
+        return send(res, 200, { panel, buttons, emojis, texts, color, claimRole, channels, botName: client.user?.username || '' });
       }
       if (req.method !== 'POST') return send(res, 404, {});
       const b = await read(req);
@@ -110,7 +110,10 @@ module.exports = ({ db, save, notifyRestock, log, client, sendPanel, refreshPane
         const emoji = /^(<a?:\w+:\d+>|\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]*)?$/u;
         if (Object.values(b.emojis || {}).some((v) => !emoji.test(v.trim()))) throw new Error('فيه خانة إيموجي فيها شي غير إيموجي');
         if (!/^#[0-9a-f]{6}$/i.test(b.color)) throw new Error('اللون غير صحيح');
+        const role = clean(b.claimRole, 20);
+        if (role && !/^\d{17,20}$/.test(role)) throw new Error('أيدي الرتبة أرقام فقط');
         const image = b.imageData ? saveImage(b.imageData) : null;
+        db.claimRole = role;
         for (const k of Object.keys(db.buttons)) db.buttons[k] = clean(b.buttons?.[k], 40) || db.buttons[k];
         for (const k of Object.keys(db.emojis)) db.emojis[k] = clean(b.emojis?.[k], 60);
         for (const k of Object.keys(db.texts)) db.texts[k] = clean(b.texts?.[k], 700) || db.texts[k];

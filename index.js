@@ -19,13 +19,16 @@ const defaults = {
     browse: 'تصفح المنتجات', cart: 'سلة المشتريات', add: 'أضف للسلة', buy: 'شراء الآن',
     checkout: 'إتمام الشراء', coupon: 'كوبون خصم', clear: 'تفريغ', back: 'رجوع للمنتجات',
     notify: 'نبهني عند التوفر', cartShort: 'السلة',
-    confirm: 'تأكيد التحويل وإرسال الإيصال', cancel: 'إلغاء الطلب',
+    confirm: 'تأكيد التحويل وإرسال الإيصال', cancel: 'إلغاء الطلب', claim: 'استلام الطلب', remind: 'تنبيه العضو',
   },
   emojis: {
     browse: '🛍️', cart: '🧺', add: '➕', buy: '💳', checkout: '✅', coupon: '🏷️', clear: '🗑️', back: '',
-    notify: '🔔', cartShort: '🧺', confirm: '📤', cancel: '❌',
+    notify: '🔔', cartShort: '🧺', confirm: '📤', cancel: '❌', claim: '🙋', remind: '🔔',
   },
+  claimRole: '1519380742617042944',
   texts: {
+    orderTitle: 'طلبك رقم', waiting: 'بانتظار استلام الإدارة', claimedBy: 'استلم طلبك:',
+    reminder: 'عندك طلب مفتوح في Top Store، تفضل بالرد عليه.',
     cartTitle: '🧺 سلة المشتريات', emptyCart: 'سلتك فارغة.', bankTitle: '🏦 بيانات التحويل البنكي',
     orderNote: 'بعد التحويل اضغط زر التأكيد، واكتب اسم المحوّل، ثم أرسل صورة الإيصال في هذه القناة.',
     sendReceipt: '📎 الحين أرسل صورة الإيصال في هذه القناة.',
@@ -60,7 +63,8 @@ const EPH = MessageFlags.Ephemeral;
 const V2 = MessageFlags.IsComponentsV2;
 const money = (n) => `${n.toFixed(2)} ر.س`;
 const product = (id) => db.products.find((p) => p.id === id);
-const isStaff = (i) => i.member.permissions.has(P.Administrator) || i.member.roles.cache.has(STAFF_ROLE_ID);
+const isStaff = (i) => i.member.permissions.has(P.Administrator) || i.member.roles.cache.has(STAFF_ROLE_ID)
+  || i.member.roles.cache.has(db.claimRole);
 const note = (i, content) => (i.deferred || i.replied
   ? i.followUp({ content, flags: EPH })
   : i.reply({ content, flags: EPH }));
@@ -174,15 +178,30 @@ function cartView(userId) {
   });
 }
 
-const orderView = (o) => box({
-  text: `## 🧾 طلبك رقم O${o.id}\n${o.summary}\n\n### ${db.texts.bankTitle}\n`
-    + `**البنك:** ${db.bank.name}\n**الآيبان:** \`${db.bank.iban}\`\n**اسم المستفيد:** ${db.bank.owner}\n\n`
-    + db.texts.orderNote,
-  rows: [row(
-    ui(`confirm:${o.id}`, 'confirm', ButtonStyle.Success),
-    ui(`cancel:${o.id}`, 'cancel', ButtonStyle.Danger),
-  )],
-});
+function orderView(o) {
+  const t = (v) => new TextDisplayBuilder().setContent(v);
+  const line = () => new SeparatorBuilder();
+  const items = o.items.map((x) => `> **${x.name}**\n> الكمية: ${x.qty}  •  ${money(x.price * x.qty)}`).join('\n\n');
+  const c = new ContainerBuilder().setAccentColor(parseInt(db.color.slice(1), 16))
+    .addTextDisplayComponents(t(`## 🧾 ${db.texts.orderTitle} #${o.id}\n${o.claimedBy ? `🟢 ${db.texts.claimedBy} <@${o.claimedBy}>` : `🟡 ${db.texts.waiting}`}`))
+    .addSeparatorComponents(line())
+    .addTextDisplayComponents(t(`${items}\n\n### 💰 الإجمالي: ${money(o.total)}`))
+    .addSeparatorComponents(line())
+    .addTextDisplayComponents(t(`### ${db.texts.bankTitle}\n**البنك:** ${db.bank.name}\n**المستفيد:** ${db.bank.owner}\n**الآيبان:**\n\`\`\`\n${db.bank.iban}\n\`\`\``))
+    .addSeparatorComponents(line())
+    .addTextDisplayComponents(t(db.texts.orderNote))
+    .addActionRowComponents(
+      row(
+        ui(`confirm:${o.id}`, 'confirm', ButtonStyle.Success),
+        ui(`cancel:${o.id}`, 'cancel', ButtonStyle.Danger),
+      ),
+      row(
+        ui(`claim:${o.id}`, 'claim', ButtonStyle.Primary, Boolean(o.claimedBy)),
+        ui(`remind:${o.id}`, 'remind'),
+      ),
+    );
+  return { components: [c], files: [], attachments: [], allowedMentions: { parse: [] } };
+}
 
 /* ───────── الطلبات ───────── */
 const creating = new Set();
@@ -202,6 +221,7 @@ async function createOrder(i, cart, fromCart) {
   try {
     await i.deferReply({ flags: EPH });
     const allow = [P.ViewChannel, P.SendMessages, P.AttachFiles, P.ReadMessageHistory];
+    const roles = [...new Set([STAFF_ROLE_ID, db.claimRole])].filter((id) => i.guild.roles.cache.has(id));
     const channel = await i.guild.channels.create({
       name: `طلب-${i.user.username}`,
       type: ChannelType.GuildText,
@@ -210,7 +230,7 @@ async function createOrder(i, cart, fromCart) {
         { id: i.guild.id, deny: [P.ViewChannel] },
         { id: client.user.id, allow: [...allow, P.ManageChannels] },
         { id: uid, allow },
-        { id: STAFF_ROLE_ID, allow },
+        ...roles.map((id) => ({ id, allow })),
       ],
     });
     const o = { id: ++db.counter, userId: uid, channelId: channel.id, items, total, summary, status: 'pending' };
@@ -218,7 +238,7 @@ async function createOrder(i, cart, fromCart) {
     if (fromCart) { delete db.carts[uid]; delete db.applied[uid]; }
     save();
     await channel.send({ ...orderView(o), flags: V2 });
-    await channel.send({ content: `<@${uid}> <@&${STAFF_ROLE_ID}>`, allowedMentions: { users: [uid], roles: [STAFF_ROLE_ID] } });
+    await channel.send({ content: `<@${uid}> ${roles.map((id) => `<@&${id}>`).join(' ')}`, allowedMentions: { users: [uid], roles } });
     await i.editReply(`تم إنشاء طلبك: ${channel}`);
     await log(`🧾 طلب جديد O${o.id} من <@${uid}> بمبلغ ${money(total)}`);
   } finally { creating.delete(uid); }
@@ -360,6 +380,25 @@ async function button(i) {
 
   const o = db.orders[arg];
   if (!o) return note(i, 'الطلب غير موجود.');
+
+  if (action === 'claim' || action === 'remind') {
+    if (!isStaff(i)) return note(i, 'هذا الزر للإدارة فقط.');
+    if (!OPEN.includes(o.status)) return note(i, 'الطلب منتهي.');
+    if (action === 'claim') {
+      if (o.claimedBy) return note(i, 'الطلب مستلم من قبل.');
+      o.claimedBy = uid;
+      save();
+      await i.update(orderView(o));
+      return log(`🙋 استلم <@${uid}> الطلب O${o.id}`);
+    }
+    if (Date.now() - (o.remindedAt || 0) < 120_000) return note(i, 'انتظر دقيقتين قبل تنبيه ثاني.');
+    o.remindedAt = Date.now();
+    save();
+    await i.deferReply({ flags: EPH });
+    await i.channel.send({ content: `🔔 <@${o.userId}> ${db.texts.reminder}`, allowedMentions: { users: [o.userId] } });
+    const sent = await client.users.send(o.userId, `🔔 ${db.texts.reminder}\n<#${o.channelId}>`).then(() => true).catch(() => false);
+    return i.editReply(sent ? 'تم تنبيهه في التكت والخاص ✅' : 'تم تنبيهه في التكت، وخاصه مقفل.');
+  }
 
   if (action === 'confirm' || action === 'cancel') {
     if (o.userId !== uid && !(action === 'cancel' && isStaff(i))) return note(i, 'هذا الطلب ليس لك.');
