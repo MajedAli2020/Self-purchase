@@ -605,4 +605,19 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 }
 
 require('./dashboard')({ db, save, notifyRestock, log, client, sendPanel, refreshPanels });
-client.login(TOKEN);
+/* ───────── تسجيل الدخول ───────── */
+const token = (TOKEN || '').trim().replace(/^["']|["']$/g, '');
+console.log('TOKEN موجود؟', Boolean(token));
+client.on('debug', (m) => { if (!/token/i.test(m)) console.log(m); });
+client.rest.on('rateLimited', (r) => console.log('Rate limit:', r.timeToReset, r.route));
+
+if (!token) {
+  console.error('❌ أضف TOKEN في Environment داخل Render');
+} else {
+  const waiting = setTimeout(() => console.error('⏳ البوت ما اتصل بعد 60 ثانية، غالبًا ديسكورد حاظر IP السيرفر مؤقتًا'), 60_000);
+  client.once('clientReady', () => clearTimeout(waiting));
+  client.login(token).catch((e) => {
+    clearTimeout(waiting);
+    console.error('❌ فشل الدخول:', e.message);
+  });
+}
